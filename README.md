@@ -22,7 +22,14 @@ cp .env.example .env
 CLOUD_DIR="$HOME/Library/CloudStorage/ProtonDrive-you@example.com-folder/ios_backups"
 ```
 
-`.env` is local to your machine and never committed. You can also pass `CLOUD_DIR` as an environment variable directly:
+`.env` is local to your machine and never committed. When installed globally to `/usr/local/bin`, place `.env` at `~/.config/backup-ios/.env` instead:
+
+```bash
+mkdir -p ~/.config/backup-ios
+cp .env.example ~/.config/backup-ios/.env
+```
+
+You can also pass `CLOUD_DIR` as an environment variable directly:
 
 ```bash
 export CLOUD_DIR="$HOME/Library/CloudStorage/ProtonDrive-you@example.com-folder/ios_backups"

@@ -9,7 +9,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
-[ -f "$SCRIPT_DIR/.env" ] && source "$SCRIPT_DIR/.env"
+if [ -f "$SCRIPT_DIR/.env" ]; then
+  source "$SCRIPT_DIR/.env"
+elif [ -f "$HOME/.config/backup-ios/.env" ]; then
+  source "$HOME/.config/backup-ios/.env"
+fi
 
 SCRIPT_PATH="$SCRIPT_DIR/backup_ios.sh"
 PLIST_LABEL="local.backup-ios"
