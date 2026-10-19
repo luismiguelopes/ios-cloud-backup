@@ -221,13 +221,20 @@ PART_COUNT=$(find "$DEST_DIR" -name "${BASENAME}.part_*" | wc -l | tr -d ' ')
 log "✅ Split into ${PART_COUNT} parts"
 
 # ===== PAR2 =====
+# Show par2's progress when running in a terminal; stay quiet otherwise (e.g. launchd)
+if [ -t 1 ]; then
+  PAR2_QUIET=""
+else
+  PAR2_QUIET="-q"
+fi
+
 log "🧩 Generating PAR2 (${PAR2_REDUNDANCY}% redundancy)..."
-par2 create -r"$PAR2_REDUNDANCY" -n10 -q "${DEST_DIR}/${BASENAME}.par2" "${DEST_DIR}/${BASENAME}.part_"*
+par2 create -r"$PAR2_REDUNDANCY" -n10 ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2" "${DEST_DIR}/${BASENAME}.part_"*
 log "✅ PAR2 generated"
 
 # ===== VERIFY PAR2 =====
 log "🔎 Verifying PAR2 integrity..."
-par2 verify -q "${DEST_DIR}/${BASENAME}.par2"
+par2 verify ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2"
 log "✅ PAR2 verified — integrity confirmed"
 
 # ===== CLEAN UP OLD BACKUPS =====
