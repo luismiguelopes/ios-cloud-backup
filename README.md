@@ -7,8 +7,20 @@ Each backup is compressed, split into 5 GB parts, and protected with PAR2 recove
 ## Requirements
 
 - macOS (uses native tools: `tar`, `split`, `stat`, `osascript`)
-- [`par2tools`](https://github.com/Parchive/par2cmdline) — `brew install par2tools`
+- A PAR2 tool — [`oxipar`](https://github.com/luismiguelopes/oxipar) (recommended) or [`par2cmdline`](https://github.com/Parchive/par2cmdline)
 - Any cloud storage folder mounted locally
+
+### Installing oxipar
+
+`oxipar` is a single-binary PAR2 tool that creates recovery files 3–10× faster than `par2cmdline`:
+
+```bash
+brew install luismiguelopes/oxipar/oxipar
+```
+
+Alternatively, `cargo install oxipar`, or download a binary from the [releases page](https://github.com/luismiguelopes/oxipar/releases).
+
+The script uses `oxipar` when it is available and falls back to `par2` (`brew install par2tools`) otherwise, logging a warning. The PAR2 files produced by both tools are compatible, so existing backups can be verified and repaired with either one.
 
 ## Quick start
 
@@ -132,17 +144,25 @@ CLOUD_DIR/
 Verify integrity:
 ```bash
 cd backup_iphone_YYYY-MM-DD
-par2 verify ios_backup_YYYY-MM-DD.par2
+oxipar verify ios_backup_YYYY-MM-DD.par2
 ```
 
-Repair if needed (uses PAR2 redundancy blocks):
+The exit code tells you the state of the set: `0` all parts are intact, `1` damaged but repairable, `2` damaged beyond repair (more blocks lost than the redundancy covers).
+
+Repair if needed — damaged or missing parts are rebuilt in place from the recovery blocks in the `.vol*.par2` files:
 ```bash
-par2 repair ios_backup_YYYY-MM-DD.par2
+oxipar repair ios_backup_YYYY-MM-DD.par2
 ```
+
+With 15% redundancy, a set can recover up to roughly 15% of its data. Scattered corruption is usually well within that; a whole missing part is only recoverable if a single part is no more than 15% of the backup. All the `.vol*.par2` files must be in the same folder as the parts.
+
+If you use `par2cmdline` instead, the same commands work with `par2` in place of `oxipar`.
+
+Repair keeps the damaged originals as `*.part_NNN.1`. Delete them once the set verifies cleanly. The restore command below only matches the numbered parts, so it skips these copies either way.
 
 Restore:
 ```bash
-cat ios_backup_YYYY-MM-DD.part_* > ios_backup_YYYY-MM-DD.tar.gz
+cat ios_backup_YYYY-MM-DD.part_[0-9][0-9][0-9] > ios_backup_YYYY-MM-DD.tar.gz
 tar -xzf ios_backup_YYYY-MM-DD.tar.gz
 ```
 
@@ -157,14 +177,14 @@ The log is automatically trimmed to the last 512 KB on each run.
 ## Verify download
 
 ```
-c933a8eb97045dfe00be62c8fd8b38386b5f6a7299ba33a154f93f6f8430d661  backup_ios.sh
-3c8d38c9891748b61d3a0cbc97d61efc3854f761cb82e8fa4b163df5a5904cf4  install.sh
+4826b93d2e37e96e6a6f852e80875b1769566c2724311d961f0d86c1a555510e  backup_ios.sh
+33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 ```
 
 ```bash
 shasum -a 256 -c <(cat <<'EOF'
-c933a8eb97045dfe00be62c8fd8b38386b5f6a7299ba33a154f93f6f8430d661  backup_ios.sh
-3c8d38c9891748b61d3a0cbc97d61efc3854f761cb82e8fa4b163df5a5904cf4  install.sh
+4826b93d2e37e96e6a6f852e80875b1769566c2724311d961f0d86c1a555510e  backup_ios.sh
+33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 EOF
 )
 ```

@@ -118,11 +118,23 @@ if [ -z "$CLOUD_DIR" ]; then
 fi
 
 # ===== CHECK DEPENDENCIES =====
-if ! command -v par2 &>/dev/null; then
-  log "❌ 'par2' is not installed. Install with: brew install par2tools"
-  notify "iOS Backup" "❌ par2 not installed — run: brew install par2tools"
+# launchd starts jobs with a minimal PATH; add the usual Homebrew and Cargo locations
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
+
+# Prefer oxipar (faster, same options and exit codes); fall back to par2cmdline.
+# Both produce compatible PAR2 sets, so either can verify or repair any backup.
+if command -v oxipar &>/dev/null; then
+  PAR2_BIN="oxipar"
+elif command -v par2 &>/dev/null; then
+  PAR2_BIN="par2"
+  log "⚠️  'oxipar' not found — falling back to 'par2'. For faster PAR2 creation: brew install luismiguelopes/oxipar/oxipar"
+else
+  log "❌ No PAR2 tool found. Install oxipar with: brew install luismiguelopes/oxipar/oxipar"
+  log "   (par2cmdline also works: brew install par2tools)"
+  notify "iOS Backup" "❌ PAR2 tool not installed — run: brew install luismiguelopes/oxipar/oxipar"
   exit 1
 fi
+log "🧰 PAR2 tool: $PAR2_BIN ($(command -v "$PAR2_BIN"))"
 
 # ===== CHECK iOS BACKUP FOLDER =====
 if [ ! -d "$BACKUP_BASE" ]; then
@@ -179,7 +191,7 @@ if [ "$DRY_RUN" = true ]; then
   log "   iOS backup      : $(basename "$LATEST_BACKUP") (${AGE_DAYS} day(s) old)"
   log "   Destination     : ${CLOUD_DIR}/backup_iphone_${DATE_PREVIEW}"
   log "   Original size   : $(( BACKUP_SIZE / 1024 )) MB"
-  log "   Split           : ${SPLIT_SIZE} parts | PAR2 ${PAR2_REDUNDANCY}% redundancy"
+  log "   Split           : ${SPLIT_SIZE} parts | PAR2 ${PAR2_REDUNDANCY}% redundancy (${PAR2_BIN})"
   log "   Current backups : ${EXISTING_COUNT} → keep last ${KEEP_LAST}"
   if [ "$EXISTING_COUNT" -ge "$KEEP_LAST" ]; then
     log "   Deletions       : $(( EXISTING_COUNT + 1 - KEEP_LAST )) old backup(s)"
@@ -221,20 +233,20 @@ PART_COUNT=$(find "$DEST_DIR" -name "${BASENAME}.part_*" | wc -l | tr -d ' ')
 log "✅ Split into ${PART_COUNT} parts"
 
 # ===== PAR2 =====
-# Show par2's progress when running in a terminal; stay quiet otherwise (e.g. launchd)
+# Show PAR2 progress when running in a terminal; stay quiet otherwise (e.g. launchd)
 if [ -t 1 ]; then
   PAR2_QUIET=""
 else
   PAR2_QUIET="-q"
 fi
 
-log "🧩 Generating PAR2 (${PAR2_REDUNDANCY}% redundancy)..."
-par2 create -r"$PAR2_REDUNDANCY" -n10 ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2" "${DEST_DIR}/${BASENAME}.part_"*
+log "🧩 Generating PAR2 with ${PAR2_BIN} (${PAR2_REDUNDANCY}% redundancy)..."
+"$PAR2_BIN" create -r"$PAR2_REDUNDANCY" -n10 ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2" "${DEST_DIR}/${BASENAME}.part_"*
 log "✅ PAR2 generated"
 
 # ===== VERIFY PAR2 =====
 log "🔎 Verifying PAR2 integrity..."
-par2 verify ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2"
+"$PAR2_BIN" verify ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2"
 log "✅ PAR2 verified — integrity confirmed"
 
 # ===== CLEAN UP OLD BACKUPS =====
