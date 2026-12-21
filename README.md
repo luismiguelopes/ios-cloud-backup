@@ -195,3 +195,31 @@ shasum -a 256 -c <(cat <<'EOF'
 EOF
 )
 ```
+
+## Changelog
+
+### v1.2.0 — 2026-12-21
+
+- PAR2 files are now created with [`oxipar`](https://github.com/luismiguelopes/oxipar), which is 3–10× faster. The script falls back to `par2` (with a warning in the log) when `oxipar` is not installed. PAR2 sets from both tools are compatible, so existing backups can still be verified and repaired with either one.
+- `KEEP_LAST`, `SPLIT_SIZE`, `PAR2_REDUNDANCY` and `MAX_BACKUP_AGE_DAYS` set in `.env` or the environment are now honoured. Before, they were silently ignored. Invalid values stop the run before anything is written.
+- The restore command no longer picks up the `*.1` copies that a repair leaves behind.
+- `PATH` is extended with the Homebrew and Cargo locations, so scheduled runs under launchd find the PAR2 tool.
+- The global install now uses a symlink, so `backup-ios` follows updates to the project folder.
+- PAR2 progress is shown when running in a terminal.
+- Fixed `.env` lookup for global installs (`~/.config/backup-ios/.env`).
+
+> **Upgrading:** if your `.env` sets `KEEP_LAST`, the next run applies it and may delete older backups. Run `--dry-run` first to see what would be removed.
+
+### v1.1.1 — 2026-05-02
+
+- Configuration can be loaded from a `.env` file (see `.env.example`).
+
+### v1.1.0 — 2026-05-02
+
+- Lock file to prevent concurrent runs; stale locks are removed automatically.
+- Log rotation to the last 512 KB on each run.
+- Global install docs and SHA256 checksums.
+
+### v1.0.0 — 2026-04-28
+
+- First public release: compress, split, PAR2 protection, rotation of old backups, `--dry-run` and a launchd installer.
