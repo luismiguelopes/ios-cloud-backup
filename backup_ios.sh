@@ -33,10 +33,11 @@ CLOUD_DIR="${CLOUD_DIR:-}"
 
 LOG_FILE="${LOG_FILE:-$HOME/Library/Logs/backup_ios.log}"
 LOCK_FILE="${TMPDIR:-/tmp}/backup_ios.lock"
-KEEP_LAST=5            # number of backups to keep in cloud storage
-MAX_BACKUP_AGE_DAYS=7  # warn if the iPhone backup is older than N days
-SPLIT_SIZE="5g"        # maximum size of each split part
-PAR2_REDUNDANCY=15     # PAR2 redundancy percentage
+# Defaults below can be overridden from .env or the environment
+KEEP_LAST="${KEEP_LAST:-5}"                      # number of backups to keep in cloud storage
+MAX_BACKUP_AGE_DAYS="${MAX_BACKUP_AGE_DAYS:-7}"  # warn if the iPhone backup is older than N days
+SPLIT_SIZE="${SPLIT_SIZE:-5g}"                   # maximum size of each split part
+PAR2_REDUNDANCY="${PAR2_REDUNDANCY:-15}"         # PAR2 redundancy percentage
 
 # ===== ARGS =====
 DRY_RUN=false
@@ -114,6 +115,25 @@ if [ -z "$CLOUD_DIR" ]; then
   log "     iCloud Drive:  \$HOME/Library/Mobile Documents/com~apple~CloudDocs/ios_backups"
   log "     Dropbox:       \$HOME/Dropbox/ios_backups"
   notify "iOS Backup" "❌ CLOUD_DIR not configured — edit backup_ios.sh"
+  exit 1
+fi
+
+# Overridable values must be sane: KEEP_LAST=0 would delete every backup, including the new one
+CONFIG_ERRORS=()
+[[ "$KEEP_LAST" =~ ^[1-9][0-9]*$ ]] \
+  || CONFIG_ERRORS+=("KEEP_LAST='$KEEP_LAST' (must be a whole number, 1 or more)")
+[[ "$MAX_BACKUP_AGE_DAYS" =~ ^[0-9]+$ ]] \
+  || CONFIG_ERRORS+=("MAX_BACKUP_AGE_DAYS='$MAX_BACKUP_AGE_DAYS' (must be a whole number of days)")
+[[ "$SPLIT_SIZE" =~ ^[1-9][0-9]*[kKmMgG]?$ ]] \
+  || CONFIG_ERRORS+=("SPLIT_SIZE='$SPLIT_SIZE' (must be a size such as 5g, 500m or 100k)")
+[[ "$PAR2_REDUNDANCY" =~ ^[1-9][0-9]*$ ]] && [ "$PAR2_REDUNDANCY" -le 100 ] \
+  || CONFIG_ERRORS+=("PAR2_REDUNDANCY='$PAR2_REDUNDANCY' (must be a percentage from 1 to 100)")
+if [ "${#CONFIG_ERRORS[@]}" -gt 0 ]; then
+  log "❌ Invalid configuration (check .env or environment variables):"
+  for err in "${CONFIG_ERRORS[@]}"; do
+    log "   $err"
+  done
+  notify "iOS Backup" "❌ Invalid configuration — check log"
   exit 1
 fi
 

@@ -177,13 +177,13 @@ The log is automatically trimmed to the last 512 KB on each run.
 ## Verify download
 
 ```
-4826b93d2e37e96e6a6f852e80875b1769566c2724311d961f0d86c1a555510e  backup_ios.sh
+0cd636186cf9bf451b68c7a30c50b2bada6ee598fe12fefd745619018cf051af  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 ```
 
 ```bash
 shasum -a 256 -c <(cat <<'EOF'
-4826b93d2e37e96e6a6f852e80875b1769566c2724311d961f0d86c1a555510e  backup_ios.sh
+0cd636186cf9bf451b68c7a30c50b2bada6ee598fe12fefd745619018cf051af  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 EOF
 )
