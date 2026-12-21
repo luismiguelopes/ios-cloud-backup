@@ -86,12 +86,19 @@ Set variables in `.env` (recommended) or export them as environment variables. A
 
 ## Global install (optional)
 
-Copy the script to `/usr/local/bin` so it runs from anywhere:
+Link the script into `/usr/local/bin` so it runs from anywhere. Run this from the project folder:
 
 ```bash
-sudo cp backup_ios.sh /usr/local/bin/backup-ios
-sudo chmod +x /usr/local/bin/backup-ios
+chmod +x backup_ios.sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf "$(pwd)/backup_ios.sh" /usr/local/bin/backup-ios
 ```
+
+Because it is a link rather than a copy, `backup-ios` always runs the script in the project folder: after a `git pull`, the new version is used straight away. Keep the project folder where it is, or re-run the `ln` command after moving it.
+
+If you copy the script with `cp` instead, the copy does not change when the project is updated, so you need to copy it again after every update.
+
+`sudo` is only needed if your user cannot write to `/usr/local/bin`; with Homebrew on an Intel Mac, that folder usually belongs to you.
 
 Then call it directly:
 
@@ -100,7 +107,7 @@ backup-ios
 backup-ios --dry-run
 ```
 
-To uninstall:
+To uninstall (this removes only the link, not the project):
 
 ```bash
 sudo rm /usr/local/bin/backup-ios
