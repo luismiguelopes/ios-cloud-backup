@@ -2,7 +2,7 @@
 
 Back up your iPhone to any cloud storage on macOS — Proton Drive, OneDrive, Google Drive, iCloud, Dropbox, or a local NAS.
 
-Each backup is compressed, split into 5 GB parts, and protected with PAR2 recovery files. Old backups are automatically rotated.
+Each backup is archived, split into 5 GB parts, and protected with PAR2 recovery files. Old backups are automatically rotated.
 
 ## Requirements
 
@@ -146,6 +146,19 @@ CLOUD_DIR/
     └── ios_backup_YYYY-MM-DD.vol*.par2
 ```
 
+While a backup is running, its files are in `partial_backup_iphone_YYYY-MM-DD/`. The folder gets its final name only after the PAR2 check passes, so running the script twice on the same day never replaces a good backup with an incomplete one.
+
+A run needs free space for about 1.2× the size of the iPhone backup, as encrypted backups are not compressed.
+
+### Compression
+
+The script checks whether the iPhone backup is encrypted and picks the archive format:
+
+- **Encrypted:** plain `tar`. Encrypted data does not compress, so gzip would only make the run much longer.
+- **Not encrypted:** `tar` with gzip.
+
+The log shows which one was used. The restore command is the same for both.
+
 ## Recovery
 
 Verify integrity:
@@ -169,9 +182,11 @@ Repair keeps the damaged originals as `*.part_NNN.1`. Delete them once the set v
 
 Restore:
 ```bash
-cat ios_backup_YYYY-MM-DD.part_[0-9][0-9][0-9] > ios_backup_YYYY-MM-DD.tar.gz
-tar -xzf ios_backup_YYYY-MM-DD.tar.gz
+cat ios_backup_YYYY-MM-DD.part_[0-9][0-9][0-9] > ios_backup_YYYY-MM-DD.tar
+tar -xf ios_backup_YYYY-MM-DD.tar
 ```
+
+`tar` detects gzip by itself, so this works for compressed and uncompressed backups, including those made by earlier versions.
 
 ## Log
 
@@ -184,19 +199,37 @@ The log is automatically trimmed to the last 512 KB on each run.
 ## Verify download
 
 ```
-0cd636186cf9bf451b68c7a30c50b2bada6ee598fe12fefd745619018cf051af  backup_ios.sh
+e0a6ef2a00190ffd0d128a10024621afe5e0744105de08169130d23f3a84a536  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 ```
 
 ```bash
 shasum -a 256 -c <(cat <<'EOF'
-0cd636186cf9bf451b68c7a30c50b2bada6ee598fe12fefd745619018cf051af  backup_ios.sh
+e0a6ef2a00190ffd0d128a10024621afe5e0744105de08169130d23f3a84a536  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 EOF
 )
 ```
 
+## Tests
+
+```bash
+tests/run_tests.sh
+```
+
+Runs the script against fake data in a temporary folder; real backups are never touched.
+
 ## Changelog
+
+### Unreleased
+
+- A failed or interrupted run no longer destroys an earlier backup from the same day: the new one replaces it only once complete and verified.
+- A run refused because another is in progress no longer removes the lock of the first one.
+- Ctrl-C and termination signals now stop the run at once and clean up a single time.
+- The free space check now allows for backups that do not compress, plus the configured PAR2 redundancy.
+- Encrypted iPhone backups are no longer compressed: gzip saved almost nothing on them and took most of the run. Unencrypted backups still use gzip.
+- The archive is piped straight into `split`, which roughly halves the peak disk space needed.
+- Added a test script (`tests/run_tests.sh`).
 
 ### v1.2.0 — 2026-12-21
 

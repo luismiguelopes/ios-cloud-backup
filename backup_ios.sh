@@ -2,7 +2,7 @@
 
 # ==============================================================================
 # backup_ios.sh — iOS Backup to Cloud Storage
-# Compresses the latest iPhone backup, splits it into parts, generates PAR2
+# Archives the latest iPhone backup, splits it into parts, generates PAR2
 # recovery files, and stores them in a dated folder on any cloud provider.
 # ==============================================================================
 
@@ -71,18 +71,82 @@ rotate_log() {
   fi
 }
 
-# ===== TRAP: cleanup on failure =====
-CLEANUP_DIR=""
-cleanup_on_error() {
-  log "❌ Backup failed. Cleaning up partial files..."
-  if [ -n "$CLEANUP_DIR" ] && [ -d "$CLEANUP_DIR" ]; then
-    rm -rf "$CLEANUP_DIR"
-    log "🗑️  Partial folder removed: $CLEANUP_DIR"
-  fi
-  notify "iOS Backup" "❌ Failed — check log at ~/Library/Logs/backup_ios.log"
+# ===== CLEANUP =====
+CLEANUP_DIR=""      # partial folder to remove if the run does not finish
+CHILD_PID=""        # long-running step in progress
+LOCK_HELD=false     # true only once this process owns the lock
+ERROR_REPORTED=false
+
+# Exit after an error that has already been logged and notified
+abort() {
+  ERROR_REPORTED=true
+  exit 1
 }
-trap cleanup_on_error ERR INT TERM
-trap 'rm -f "$LOCK_FILE"' EXIT
+
+# Run a long step in the background and wait for it: bash only handles signals
+# straight away while in 'wait', not while a foreground command is running
+run_step() {
+  local status=0
+  "$@" &
+  CHILD_PID=$!
+  wait "$CHILD_PID" || status=$?
+  CHILD_PID=""
+  return "$status"
+}
+
+stop_child() {
+  [ -n "$CHILD_PID" ] || return 0
+  pkill -TERM -P "$CHILD_PID" 2>/dev/null || true
+  kill -TERM "$CHILD_PID" 2>/dev/null || true
+  wait "$CHILD_PID" 2>/dev/null || true
+  CHILD_PID=""
+}
+
+# A same-day backup is set aside as previous_* while the new one takes its place.
+# If that swap was cut short, put it back; if it completed, remove the old copy.
+settle_previous() {
+  local prev target
+  for prev in "$CLOUD_DIR"/previous_backup_iphone_*; do
+    [ -d "$prev" ] || continue
+    target="${CLOUD_DIR}/$(basename "$prev" | sed 's/^previous_//')"
+    if [ -d "$target" ]; then
+      rm -rf "$prev"
+    else
+      mv "$prev" "$target"
+      log "↩️  Previous backup restored: $target"
+    fi
+  done
+}
+
+on_exit() {
+  local status=$?
+  trap '' INT TERM HUP
+  set +e
+  stop_child
+  if [ "$status" -ne 0 ] && [ "$ERROR_REPORTED" = false ]; then
+    if [ "$status" -gt 128 ]; then
+      log "❌ Backup interrupted. Cleaning up partial files..."
+    else
+      log "❌ Backup failed. Cleaning up partial files..."
+    fi
+    if [ -n "$CLEANUP_DIR" ] && [ -d "$CLEANUP_DIR" ]; then
+      rm -rf "$CLEANUP_DIR"
+      log "🗑️  Partial folder removed: $CLEANUP_DIR"
+    fi
+    if [ "$LOCK_HELD" = true ] && [ "$DRY_RUN" = false ] && [ -n "$CLOUD_DIR" ]; then
+      settle_previous
+    fi
+    notify "iOS Backup" "❌ Failed — check log at ~/Library/Logs/backup_ios.log"
+  fi
+  if [ "$LOCK_HELD" = true ]; then
+    rm -f "$LOCK_FILE"
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ===== START =====
 rotate_log
@@ -93,17 +157,25 @@ else
 fi
 
 # ===== LOCK FILE =====
-if [ -f "$LOCK_FILE" ]; then
+# noclobber makes creating the file fail if it already exists
+acquire_lock() {
+  ( set -C; echo $$ > "$LOCK_FILE" ) 2>/dev/null
+}
+
+if ! acquire_lock; then
   OLD_PID=$(cat "$LOCK_FILE" 2>/dev/null || echo "")
   if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
     log "❌ Another backup is already running (PID $OLD_PID). Exiting."
-    exit 1
-  else
-    log "⚠️  Stale lock file found (PID $OLD_PID). Removing."
-    rm -f "$LOCK_FILE"
+    abort
+  fi
+  log "⚠️  Stale lock file found (PID $OLD_PID). Removing."
+  rm -f "$LOCK_FILE"
+  if ! acquire_lock; then
+    log "❌ Could not create lock file: $LOCK_FILE"
+    abort
   fi
 fi
-echo $$ > "$LOCK_FILE"
+LOCK_HELD=true
 
 # ===== VALIDATE CONFIG =====
 if [ -z "$CLOUD_DIR" ]; then
@@ -115,7 +187,7 @@ if [ -z "$CLOUD_DIR" ]; then
   log "     iCloud Drive:  \$HOME/Library/Mobile Documents/com~apple~CloudDocs/ios_backups"
   log "     Dropbox:       \$HOME/Dropbox/ios_backups"
   notify "iOS Backup" "❌ CLOUD_DIR not configured — edit backup_ios.sh"
-  exit 1
+  abort
 fi
 
 # Overridable values must be sane: KEEP_LAST=0 would delete every backup, including the new one
@@ -134,7 +206,7 @@ if [ "${#CONFIG_ERRORS[@]}" -gt 0 ]; then
     log "   $err"
   done
   notify "iOS Backup" "❌ Invalid configuration — check log"
-  exit 1
+  abort
 fi
 
 # ===== CHECK DEPENDENCIES =====
@@ -152,7 +224,7 @@ else
   log "❌ No PAR2 tool found. Install oxipar with: brew install luismiguelopes/oxipar/oxipar"
   log "   (par2cmdline also works: brew install par2tools)"
   notify "iOS Backup" "❌ PAR2 tool not installed — run: brew install luismiguelopes/oxipar/oxipar"
-  exit 1
+  abort
 fi
 log "🧰 PAR2 tool: $PAR2_BIN ($(command -v "$PAR2_BIN"))"
 
@@ -160,7 +232,7 @@ log "🧰 PAR2 tool: $PAR2_BIN ($(command -v "$PAR2_BIN"))"
 if [ ! -d "$BACKUP_BASE" ]; then
   log "❌ iOS backup folder not found: $BACKUP_BASE"
   notify "iOS Backup" "❌ iOS backup folder not found"
-  exit 1
+  abort
 fi
 
 # ===== FIND LATEST BACKUP =====
@@ -174,10 +246,22 @@ LATEST_BACKUP=$(find "$BACKUP_BASE" -mindepth 1 -maxdepth 1 -type d -print0 \
 if [ -z "$LATEST_BACKUP" ]; then
   log "❌ No backup found in: $BACKUP_BASE"
   notify "iOS Backup" "❌ No iOS backup found"
-  exit 1
+  abort
 fi
 
 log "📱 Backup found: $(basename "$LATEST_BACKUP")"
+
+# ===== CHOOSE COMPRESSION =====
+# Encrypted data does not compress: gzip would take most of the run to save almost nothing.
+# If the manifest cannot be read, compress anyway: slower, but never wrong.
+if [ "$(plutil -extract IsEncrypted raw "$LATEST_BACKUP/Manifest.plist" 2>/dev/null)" = "true" ]; then
+  TAR_FLAGS="-cf"
+  COMPRESSION="none (backup is encrypted)"
+else
+  TAR_FLAGS="-czf"
+  COMPRESSION="gzip"
+fi
+log "🗜️  Compression: $COMPRESSION"
 
 # ===== CHECK BACKUP AGE =====
 BACKUP_MOD=$(stat -f "%m" "$LATEST_BACKUP")
@@ -192,15 +276,15 @@ fi
 # ===== CHECK FREE SPACE =====
 BACKUP_SIZE=$(du -sk "$LATEST_BACKUP" | awk '{print $1}')  # in KB
 FREE_SPACE=$(df -k "$CLOUD_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || df -k "$HOME" | awk 'NR==2 {print $4}')
-# Estimate: ~60% compressed + split overhead + PAR2 (15%)
-NEEDED=$(( BACKUP_SIZE * 8 / 10 ))
+# Assume no compression gain (encrypted backups are not compressed), plus PAR2 and a 2% margin
+NEEDED=$(( BACKUP_SIZE * (102 + PAR2_REDUNDANCY) / 100 ))
 
 log "📊 Backup size: $(( BACKUP_SIZE / 1024 )) MB | Estimated space needed: $(( NEEDED / 1024 )) MB"
 
 if [ "$FREE_SPACE" -lt "$NEEDED" ]; then
   log "❌ Not enough disk space. Free: $(( FREE_SPACE / 1024 )) MB | Needed: $(( NEEDED / 1024 )) MB"
   notify "iOS Backup" "❌ Not enough disk space"
-  exit 1
+  abort
 fi
 
 # ===== DRY-RUN: summary and exit =====
@@ -211,6 +295,7 @@ if [ "$DRY_RUN" = true ]; then
   log "   iOS backup      : $(basename "$LATEST_BACKUP") (${AGE_DAYS} day(s) old)"
   log "   Destination     : ${CLOUD_DIR}/backup_iphone_${DATE_PREVIEW}"
   log "   Original size   : $(( BACKUP_SIZE / 1024 )) MB"
+  log "   Compression     : ${COMPRESSION}"
   log "   Split           : ${SPLIT_SIZE} parts | PAR2 ${PAR2_REDUNDANCY}% redundancy (${PAR2_BIN})"
   log "   Current backups : ${EXISTING_COUNT} → keep last ${KEEP_LAST}"
   if [ "$EXISTING_COUNT" -ge "$KEEP_LAST" ]; then
@@ -221,36 +306,39 @@ if [ "$DRY_RUN" = true ]; then
   exit 0
 fi
 
-# ===== CREATE DATED FOLDER IN CLOUD STORAGE =====
+# ===== CREATE WORKING FOLDER IN CLOUD STORAGE =====
+# Work in partial_* and rename at the end, so an existing backup from the same day
+# is only replaced by a complete, verified one
 DATE=$(date +"%Y-%m-%d")
 DEST_DIR="${CLOUD_DIR}/backup_iphone_${DATE}"
+WORK_DIR="${CLOUD_DIR}/partial_backup_iphone_${DATE}"
+PREVIOUS_DIR="${CLOUD_DIR}/previous_backup_iphone_${DATE}"
 
-if [ -d "$DEST_DIR" ]; then
-  log "⚠️  Folder already exists: $DEST_DIR — replacing..."
-  rm -rf "$DEST_DIR"
-fi
+# Leftovers from a run that was killed or lost power
+settle_previous
+for leftover in "$CLOUD_DIR"/partial_backup_iphone_*; do
+  [ -d "$leftover" ] || continue
+  log "🗑️  Removing leftover partial folder: $(basename "$leftover")"
+  rm -rf "$leftover"
+done
 
-mkdir -p "$DEST_DIR"
-CLEANUP_DIR="$DEST_DIR"
-log "📁 Folder created: $DEST_DIR"
+CLEANUP_DIR="$WORK_DIR"
+mkdir -p "$WORK_DIR"
+log "📁 Working folder created: $WORK_DIR"
 
-# ===== FILE NAMES =====
+# ===== ARCHIVE AND SPLIT =====
+# Piped straight into split, so the full archive never exists next to its parts
 BASENAME="ios_backup_${DATE}"
-TARFILE="${DEST_DIR}/${BASENAME}.tar.gz"
 
-# ===== CREATE TAR.GZ =====
-log "🗜️  Compressing backup..."
-tar -czf "$TARFILE" -C "$(dirname "$LATEST_BACKUP")" "$(basename "$LATEST_BACKUP")"
-TAR_SIZE=$(du -sh "$TARFILE" | awk '{print $1}')
-log "✅ Compression complete: $TAR_SIZE"
+archive_and_split() {
+  tar "$TAR_FLAGS" - -C "$(dirname "$LATEST_BACKUP")" "$(basename "$LATEST_BACKUP")" \
+    | split -b "$SPLIT_SIZE" -d -a 3 - "${WORK_DIR}/${BASENAME}.part_"
+}
 
-# ===== SPLIT =====
-log "✂️  Splitting into ${SPLIT_SIZE} parts..."
-split -b "$SPLIT_SIZE" -d -a 3 "$TARFILE" "${DEST_DIR}/${BASENAME}.part_"
-
-rm "$TARFILE"
-PART_COUNT=$(find "$DEST_DIR" -name "${BASENAME}.part_*" | wc -l | tr -d ' ')
-log "✅ Split into ${PART_COUNT} parts"
+log "📦 Archiving and splitting into ${SPLIT_SIZE} parts..."
+run_step archive_and_split
+PART_COUNT=$(find "$WORK_DIR" -name "${BASENAME}.part_*" | wc -l | tr -d ' ')
+log "✅ Archive complete: $(du -sh "$WORK_DIR" | awk '{print $1}') in ${PART_COUNT} parts"
 
 # ===== PAR2 =====
 # Show PAR2 progress when running in a terminal; stay quiet otherwise (e.g. launchd)
@@ -261,13 +349,22 @@ else
 fi
 
 log "🧩 Generating PAR2 with ${PAR2_BIN} (${PAR2_REDUNDANCY}% redundancy)..."
-"$PAR2_BIN" create -r"$PAR2_REDUNDANCY" -n10 ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2" "${DEST_DIR}/${BASENAME}.part_"*
+run_step "$PAR2_BIN" create -r"$PAR2_REDUNDANCY" -n10 ${PAR2_QUIET:+"$PAR2_QUIET"} "${WORK_DIR}/${BASENAME}.par2" "${WORK_DIR}/${BASENAME}.part_"*
 log "✅ PAR2 generated"
 
 # ===== VERIFY PAR2 =====
 log "🔎 Verifying PAR2 integrity..."
-"$PAR2_BIN" verify ${PAR2_QUIET:+"$PAR2_QUIET"} "${DEST_DIR}/${BASENAME}.par2"
+run_step "$PAR2_BIN" verify ${PAR2_QUIET:+"$PAR2_QUIET"} "${WORK_DIR}/${BASENAME}.par2"
 log "✅ PAR2 verified — integrity confirmed"
+
+# ===== MOVE INTO PLACE =====
+if [ -d "$DEST_DIR" ]; then
+  log "⚠️  Replacing the existing backup from today: $DEST_DIR"
+  mv "$DEST_DIR" "$PREVIOUS_DIR"
+fi
+mv "$WORK_DIR" "$DEST_DIR"
+CLEANUP_DIR=""  # the new backup is complete — nothing left to clean up
+settle_previous
 
 # ===== CLEAN UP OLD BACKUPS =====
 log "🧹 Checking for old backups (keeping last ${KEEP_LAST})..."
@@ -283,7 +380,6 @@ if [ "$TOTAL" -gt "$KEEP_LAST" ]; then
 fi
 
 # ===== DONE =====
-CLEANUP_DIR=""  # disable cleanup trap — completed successfully
 FINAL_SIZE=$(du -sh "$DEST_DIR" | awk '{print $1}')
 log "✅ Backup completed successfully!"
 log "   Destination : $DEST_DIR"
