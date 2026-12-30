@@ -221,7 +221,7 @@ Runs the script against fake data in a temporary folder; real backups are never 
 
 ## Changelog
 
-### Unreleased
+### v1.2.1 — 2026-12-30
 
 - A failed or interrupted run no longer destroys an earlier backup from the same day: the new one replaces it only once complete and verified.
 - A run refused because another is in progress no longer removes the lock of the first one.
