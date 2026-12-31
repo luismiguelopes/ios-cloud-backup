@@ -2,7 +2,7 @@
 
 Back up your iPhone to any cloud storage on macOS — Proton Drive, OneDrive, Google Drive, iCloud, Dropbox, or a local NAS.
 
-Each backup is archived, split into 5 GB parts, and protected with PAR2 recovery files. Old backups are automatically rotated.
+Each backup is archived, split into 5 GB parts, and protected with PAR2 recovery files. Old backups are automatically rotated, but only once the newer ones are uploaded.
 
 ## Requirements
 
@@ -150,6 +150,14 @@ While a backup is running, its files are in `partial_backup_iphone_YYYY-MM-DD/`.
 
 A run needs free space for about 1.2× the size of the iPhone backup, as encrypted backups are not compressed.
 
+### Rotation
+
+Backups beyond `KEEP_LAST` are removed only when every file of the backups being kept is confirmed as uploaded. A new backup is normally still uploading when the script ends, so the old one stays and is removed at the start of a later run. Expect one extra backup, both in the cloud and on disk, between runs.
+
+- The upload status comes from macOS (`fileproviderctl`). If it cannot be read for a folder in `~/Library/CloudStorage` or iCloud Drive, nothing is removed and the log says so.
+- Folders that are not synced by an app, such as a NAS or an external disk, are rotated straight away.
+- Running the script twice on the same day still replaces that day's backup without waiting for the upload.
+
 ### Compression
 
 The script checks whether the iPhone backup is encrypted and picks the archive format:
@@ -199,13 +207,13 @@ The log is automatically trimmed to the last 512 KB on each run.
 ## Verify download
 
 ```
-e0a6ef2a00190ffd0d128a10024621afe5e0744105de08169130d23f3a84a536  backup_ios.sh
+40946bf9c7dae3bdfe4aa896cb3b8a2742add0b81a1d4c54bcee99cd8abdaa22  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 ```
 
 ```bash
 shasum -a 256 -c <(cat <<'EOF'
-e0a6ef2a00190ffd0d128a10024621afe5e0744105de08169130d23f3a84a536  backup_ios.sh
+40946bf9c7dae3bdfe4aa896cb3b8a2742add0b81a1d4c54bcee99cd8abdaa22  backup_ios.sh
 33dda5195df28b4db4f1349fa95d2c70f1c5a30ff6a887ef9b356dd4d4dee97c  install.sh
 EOF
 )
@@ -220,6 +228,10 @@ tests/run_tests.sh
 Runs the script against fake data in a temporary folder; real backups are never touched.
 
 ## Changelog
+
+### Unreleased
+
+- Old backups are removed only once the ones being kept are fully uploaded. Until then they stay, and a later run removes them before it starts. This needs room for one more backup than `KEEP_LAST`.
 
 ### v1.2.1 — 2026-12-30
 

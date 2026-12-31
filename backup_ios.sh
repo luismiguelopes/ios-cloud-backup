@@ -118,6 +118,63 @@ settle_previous() {
   done
 }
 
+# ===== UPLOAD STATUS AND ROTATION =====
+# What macOS knows about a file in a synced cloud folder (empty if nothing)
+provider_status() {
+  # perl adds the time limit that macOS has no command for
+  perl -e 'alarm 20; exec @ARGV' fileproviderctl evaluate "$1" 2>/dev/null || true
+}
+
+# True if CLOUD_DIR is uploaded in the background by a sync app. Elsewhere (NAS,
+# external disk) files are in their final place as soon as they are written.
+is_synced_folder() {
+  local real
+  real=$(cd "$CLOUD_DIR" 2>/dev/null && pwd -P) || return 1
+  case "$real/" in
+    */Library/CloudStorage/*|*/Library/Mobile\ Documents/*) return 0 ;;
+  esac
+  [[ "$(provider_status "$real")" == *"isUploaded = "* ]]
+}
+
+# True only if every file of the backup is confirmed as uploaded. The folder's own
+# status is no use: it reads as uploaded while its files are still on their way.
+backup_uploaded() {
+  local file found=false
+  for file in "$1"/ios_backup_*; do
+    [ -e "$file" ] || continue
+    found=true
+    [[ "$(provider_status "$file")" == *"isUploaded = 1;"* ]] || return 1
+  done
+  [ "$found" = true ]
+}
+
+list_backups() {
+  [ -d "$CLOUD_DIR" ] || return 0  # first run: nothing there yet
+  find "$CLOUD_DIR" -mindepth 1 -maxdepth 1 -type d -name "backup_iphone_*" | sort -r
+}
+
+# Remove backups beyond KEEP_LAST, but only once all the ones being kept are uploaded.
+# Otherwise leave everything alone: the next run tries again before it starts.
+rotate_backups() {
+  local backups dir
+  backups=$(list_backups)
+  [ "$(echo "$backups" | grep -c . || true)" -gt "$KEEP_LAST" ] || return 0
+
+  if is_synced_folder; then
+    while IFS= read -r dir; do
+      if ! backup_uploaded "$dir"; then
+        log "☁️  Upload not confirmed yet: $(basename "$dir"). Keeping old backups until a later run."
+        return 0
+      fi
+    done <<< "$(echo "$backups" | head -n "$KEEP_LAST")"
+  fi
+
+  while IFS= read -r dir; do
+    log "🗑️  Removing old backup: $(basename "$dir")"
+    rm -rf "$dir"
+  done <<< "$(echo "$backups" | tail -n +"$(( KEEP_LAST + 1 ))")"
+}
+
 on_exit() {
   local status=$?
   trap '' INT TERM HUP
@@ -273,6 +330,13 @@ if [ "$AGE_DAYS" -gt "$MAX_BACKUP_AGE_DAYS" ]; then
   notify "iOS Backup" "⚠️  Backup is ${AGE_DAYS} days old — connect your iPhone first?"
 fi
 
+# ===== FINISH PENDING ROTATION =====
+# Old backups kept by the last run because its upload was not finished.
+# Done before the space check, as it may free the space this run needs.
+if [ "$DRY_RUN" = false ]; then
+  rotate_backups
+fi
+
 # ===== CHECK FREE SPACE =====
 BACKUP_SIZE=$(du -sk "$LATEST_BACKUP" | awk '{print $1}')  # in KB
 FREE_SPACE=$(df -k "$CLOUD_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || df -k "$HOME" | awk 'NR==2 {print $4}')
@@ -290,7 +354,7 @@ fi
 # ===== DRY-RUN: summary and exit =====
 if [ "$DRY_RUN" = true ]; then
   DATE_PREVIEW=$(date +'%Y-%m-%d')
-  EXISTING_COUNT=$(find "$CLOUD_DIR" -mindepth 1 -maxdepth 1 -type d -name "backup_iphone_*" 2>/dev/null | wc -l | tr -d ' ')
+  EXISTING_COUNT=$(list_backups | wc -l | tr -d ' ')
   log "🔍 [DRY-RUN] What would happen:"
   log "   iOS backup      : $(basename "$LATEST_BACKUP") (${AGE_DAYS} day(s) old)"
   log "   Destination     : ${CLOUD_DIR}/backup_iphone_${DATE_PREVIEW}"
@@ -299,7 +363,7 @@ if [ "$DRY_RUN" = true ]; then
   log "   Split           : ${SPLIT_SIZE} parts | PAR2 ${PAR2_REDUNDANCY}% redundancy (${PAR2_BIN})"
   log "   Current backups : ${EXISTING_COUNT} → keep last ${KEEP_LAST}"
   if [ "$EXISTING_COUNT" -ge "$KEEP_LAST" ]; then
-    log "   Deletions       : $(( EXISTING_COUNT + 1 - KEEP_LAST )) old backup(s)"
+    log "   Deletions       : $(( EXISTING_COUNT + 1 - KEEP_LAST )) old backup(s), once the backups being kept are uploaded"
   fi
   log "====== iOS BACKUP END (DRY-RUN) ======"
   notify "iOS Backup" "🔍 Dry-run complete — check log for details"
@@ -368,16 +432,7 @@ settle_previous
 
 # ===== CLEAN UP OLD BACKUPS =====
 log "🧹 Checking for old backups (keeping last ${KEEP_LAST})..."
-EXISTING_BACKUPS=$(find "$CLOUD_DIR" -mindepth 1 -maxdepth 1 -type d -name "backup_iphone_*" | sort -r)
-TOTAL=$(echo "$EXISTING_BACKUPS" | grep -c . || true)
-
-if [ "$TOTAL" -gt "$KEEP_LAST" ]; then
-  TO_DELETE=$(echo "$EXISTING_BACKUPS" | tail -n +"$(( KEEP_LAST + 1 ))")
-  while IFS= read -r old_dir; do
-    log "🗑️  Removing old backup: $(basename "$old_dir")"
-    rm -rf "$old_dir"
-  done <<< "$TO_DELETE"
-fi
+rotate_backups
 
 # ===== DONE =====
 FINAL_SIZE=$(du -sh "$DEST_DIR" | awk '{print $1}')

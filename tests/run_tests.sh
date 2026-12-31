@@ -42,6 +42,17 @@ cat > "$T/bin/df" <<'STUB'
 echo "Filesystem 1024-blocks Used Available"
 echo "fake 0 0 $FREE_KB"
 STUB
+# Upload status: FP_PENDING is a pattern of paths still uploading; folders always read
+# as uploaded, as on a real Mac. Without FP_SYNCED, the folder is not a synced one.
+cat > "$T/bin/fileproviderctl" <<'STUB'
+#!/bin/bash
+[ -n "${FP_SYNCED:-}" ] || { echo "No item for URL file://$2"; exit 1; }
+if [ -f "$2" ] && [ -n "${FP_PENDING:-}" ] && [[ "$2" == *$FP_PENDING* ]]; then
+  echo "            isUploaded = 0;"
+else
+  echo "            isUploaded = 1;"
+fi
+STUB
 chmod +x "$T/bin/"*
 
 export HOME="$T/home" TMPDIR="$T/tmp" CLOUD_DIR="$CLOUD" PATH="$T/bin:$PATH"
@@ -160,6 +171,51 @@ export KEEP_LAST=2
 check "backup with rotation" backup
 check "oldest backup removed" [ ! -e "$CLOUD/backup_iphone_2000-01-01" ]
 check "newer backup kept" [ -e "$CLOUD/backup_iphone_2000-01-02" ]
+
+# --- Rotation waits for the upload (KEEP_LAST=2) ---
+old_backups() {
+  reset
+  local day
+  for day in "$@"; do
+    mkdir -p "$CLOUD/backup_iphone_2000-01-0$day"
+    touch "$CLOUD/backup_iphone_2000-01-0$day/ios_backup_2000-01-0$day.part_000"
+  done
+}
+has() { [ -e "$CLOUD/backup_iphone_2000-01-0$1" ]; }
+export FP_SYNCED=1
+
+old_backups 1 2
+export FP_PENDING="$TODAY.part_002"
+check "backup succeeds while its upload is pending" backup
+check "nothing removed while one file is uploading" has 1
+check "pending upload is logged" logged_once "Upload not confirmed"
+unset FP_PENDING
+export TAR_FAIL=1
+backup
+unset TAR_FAIL
+check "next run removes the old backup before starting" fails has 1
+check "next run keeps the others" has 2
+
+old_backups 1 2
+check "backup with finished upload" backup
+check "old backup removed once all is uploaded" fails has 1
+
+old_backups 1 2 3
+export FP_PENDING="2000-01-02"
+export TAR_FAIL=1
+backup
+check "nothing removed while an older kept backup is uploading" has 1
+unset FP_PENDING
+backup --dry-run
+check "dry run does not finish a pending rotation" has 1
+unset TAR_FAIL FP_SYNCED
+
+# Synced location, but macOS gives no status: must not delete
+export CLOUD_DIR="$T/home/Library/CloudStorage/Fake/ios_backups"
+mkdir -p "$CLOUD_DIR/backup_iphone_2000-01-01" "$CLOUD_DIR/backup_iphone_2000-01-02"
+check "backup succeeds with unknown upload status" backup
+check "nothing removed when upload status is unknown" [ -e "$CLOUD_DIR/backup_iphone_2000-01-01" ]
+export CLOUD_DIR="$CLOUD"
 
 echo
 if [ "$FAILED" -eq 0 ]; then echo "All tests passed"; else echo "Some tests failed"; fi
